@@ -1,0 +1,17 @@
+{
+ "risk_free_pct": 6.5,
+ "ratio_years": 3,
+ "indices": {"Nifty 50": "^NSEI", "Sensex": "^BSESN", "Nifty Bank": "^NSEBANK"},
+ "funds": [
+  {"code": 122639, "benchmark_code": 147625, "benchmark": "Nifty 500 index fund",
+   "manager": "Fill in from the factsheet", "since": "", "approach": "", "track_record": ""}
+ ],
+ "sector_risks": {
+  "Financial Services": "Rate cycle, credit quality, RBI regulation",
+  "Information Technology": "US/Europe tech spending, rupee, AI disruption",
+  "Automobile": "Demand cycle, commodity costs, EV transition",
+  "Oil & Gas": "Crude price, government pricing policy",
+  "Healthcare": "US FDA actions, price controls",
+  "Consumer": "Rural demand, input inflation, high valuations"
+ }
+}
