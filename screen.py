@@ -163,14 +163,17 @@ PAGE = r"""<!doctype html><meta charset=utf-8><meta name=viewport content="width
 th{background:#f4f6f8;cursor:pointer}input,select{padding:6px;border:1px solid #ccd3da;border-radius:6px}td input{width:6em}.g{background:#d9f2df}.y{background:#fff2bf}.r{background:#fbdada}
 .k{display:inline-block;border:1px solid #e3e7eb;border-radius:8px;padding:10px 16px;margin:0 8px 8px 0}.k b{display:block;font-size:22px}tfoot{font-weight:600}body{font-size:12.5px;padding:12px}table{width:auto}th,td{padding:3px 6px;border:1px solid #e3e7eb;text-align:right;font-variant-numeric:tabular-nums}
 th{white-space:normal;vertical-align:bottom;text-align:center}td:first-child{text-align:left;white-space:normal;min-width:190px;max-width:260px;position:sticky;left:0}
-td:first-child:not([class]),td:first-child[class=""]{background:#fff}td input{width:3.6em;padding:2px 4px}td:first-child input{width:95%}</style>
+td:first-child:not([class]),td:first-child[class=""]{background:#fff}td input{width:3.6em;padding:2px 4px}td:first-child input{width:95%}
+:root{color-scheme:dark}body,td:first-child:not([class]),td:first-child[class=""]{background:#000;color:#fff}a{color:#4dd2ff}
+th{background:#1c1c1c;color:#fff}th,td{border-color:#333}input,select{background:#111;color:#fff;border-color:#555}.k{border-color:#333}
+.g,.y,.r,.w{color:#000;font-weight:700}.g a,.y a,.r a{color:#000}.g{background:#00ff5a}.y{background:#ffee00}.r{background:#ff2020}.w{background:#fff}</style>
 <div id=app>Loading</div><script>
 let D,cat;const W=["1M","3M","6M","YTD","1Y","3Y","5Y"],R=["Sharpe","Sortino","Treynor","Alpha (Jensen)","Beta","Std dev","Tracking error","Information ratio"];
 const esc=s=>String(s).replace(/[&<>"]/g,c=>"&#"+c.charCodeAt(0)+";"),f=v=>v==null||v===""?"n/a":v;
 const band=(v,g,y)=>v==null?"":v>=g?"g":v>=y?"y":"r";
 const vs=(a,b)=>a==null||b==null?"":a-b>2?"g":a-b>=-2?"y":"r";
 const rc=(k,v)=>v==null?"":k=="Sharpe"?band(v,1,.5):k=="Sortino"?band(v,1.5,1):k=="Information ratio"?band(v,.5,0):k=="Alpha (Jensen)"?(v>2?"g":v>=-2?"y":"r"):k=="Tracking error"?(v<=4?"g":v<=8?"y":"r"):"";
-const val=g=>g==null?["n/a",""]:g>5?["Overvalued","r"]:g<-5?["Undervalued","g"]:["Fair",""];
+const val=g=>g==null?["n/a",""]:g>5?["Overvalued","r"]:g<-5?["Undervalued","g"]:["Fair","w"];
 const td=(v,c="")=>`<td class="${c}">${v}</td>`;
 const table=(h,rows,foot="")=>`<div class=s><table><thead><tr>${h.map(x=>`<th>${x}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody><tfoot>${foot}</tfoot></table></div>`;
 const SV="Sector valuation";
