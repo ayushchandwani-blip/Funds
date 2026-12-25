@@ -77,6 +77,26 @@ def info(isin):
     try: return u.get(f"https://mf.captnemo.in/kuvera/{isin}")[0]
     except Exception: return {}
 
+BASE = "https://jagadeeshkmanne.github.io/capital-friends-india-mf-data/v1"
+NON_EQUITY = {"Debt", "Money Market", "Cash", "REIT/InvIT", "Gold", "Silver", "Fund Units", "Other"}
+
+def portfolio(code):
+    """Latest monthly holdings from Capital Friends open data (CC BY 4.0)."""
+    try:
+        fund = u.get(f"{BASE}/latest/funds/{code}.json")
+        sch = u.get(f"{BASE}/{fund['scheme']['path']}")
+        rows = []
+        for h in sch["holdings"]:
+            asset = h.get("asset") or "Other"
+            if asset == "Derivative": continue
+            sector = (h.get("industry") or "Unclassified") if "Equity" in asset else asset
+            rows.append({"month": sch["month"], "code": str(code), "holding": h["name"], "sector": sector, "weight": h["weight"]})
+        meta = {"month": sch["month"], "source": sch.get("source", ""),
+                "cap": sch.get("marketCap", {}), "assets": sch.get("assets", {})}
+        return rows, meta
+    except Exception:
+        return [], {}
+
 def record(code, name, cat, f, b, H, SPE, PE):
     if not f or max(f) < date.today() - timedelta(10): return None
     last = max(f); ret, bench, roll, beat = {}, {}, {}, {}
@@ -107,14 +127,15 @@ def record(code, name, cat, f, b, H, SPE, PE):
         gap = round((p/a-1)*100, 1) if p and a else None
         if gap is not None: prem += gap*w; cover += w
         sectors.append([k, round(w, 2), p, a, gap])
-    total = sum(sec.values())
+    eq = {k: w for k, w in sec.items() if k not in NON_EQUITY}
+    total = sum(eq.values()) if sum(eq.values()) >= 50 else 0
     premium = prem/cover if total and cover >= .7*total else None
     ex = lambda w: ret[w]-bench[w] if ret.get(w) is not None and bench.get(w) is not None else None
     skill = mean([clamp(50+ex(w)*10) if ex(w) is not None else None for w in ("1Y", "3Y", "5Y")]
                  + list(beat.values()) + [clamp(50+ratio["Alpha (Jensen)"]*10) if ratio.get("Alpha (Jensen)") is not None else None])
     risk = mean([clamp(ratio[k]*m) if ratio.get(k) is not None else None for k, m in (("Sharpe", 66), ("Sortino", 45))]
                 + [clamp(100-(ratio["Std dev"]-10)*5) if ratio.get("Std dev") is not None else None])
-    parts = {"Sectors (25%)": (25, clamp(100-(max(sec.values())/total*100-25)*2) if total else None),
+    parts = {"Sectors (25%)": (25, clamp(100-(max(eq.values())/total*100-25)*2) if total else None),
              "Valuation (25%)": (25, clamp(50-premium*2.5) if premium is not None else None),
              "Manager and past performance (25%)": (25, skill), "Risk (15%)": (15, risk),
              "Momentum, YTD (10%)": (10, clamp(50+ex("YTD")*5) if ex("YTD") is not None else None)}
@@ -151,11 +172,12 @@ c.onchange=()=>{cat=c.value;list()}}
 function fund(x){const i=x.info,K=(n,v,c="")=>`<span class="k ${c}">${n}<b>${f(v)}</b></span>`;
 app.innerHTML=`<a href="#">Back to all funds</a><h1>${esc(x.name)}</h1><p>${x.cat}. Scheme code ${x.code}. Benchmark: ${esc(D.bench[x.cat])}</p>`
 +K(`Score (${x.coverage}% of data)`,x.score,band(x.score,70,50))+K("NAV "+x.date,x.nav)+K("Fund manager",esc(f(i.fund_manager)))+K("Inception",i.start_date||"NAV from "+x.first)+K("Expense ratio %",esc(f(i.expense_ratio)))+K("Fund P/E",x.pe)
++(x.port&&x.port.month?`<p>Portfolio as of ${esc(x.port.month)}. Data: <a href="https://capitalfriends.in">Capital Friends</a> (CC BY 4.0). <a href="${esc(x.port.source)}">Fund house file</a></p>`+[["Market cap",x.port.cap],["Asset mix",x.port.assets]].map(([n,o])=>`<h3>${n} %</h3><p>`+Object.entries(o).filter(e=>e[1]).map(([k,v])=>`<span class=k>${esc(k)}<b>${v}</b></span>`).join("")+"</p>").join(""):"")
 +"<h2>Score breakdown</h2>"+table(["Part","Out of 100"],Object.entries(x.parts).map(([k,v])=>"<tr>"+td(k)+td(f(v),band(v,70,50))+"</tr>"))
 +"<h2>Returns and momentum</h2>"+table(["Period","Fund %","Benchmark %","Rolling average %","Times beat benchmark %"],W.map(w=>"<tr>"+td(w)+td(f(x.ret[w]),vs(x.ret[w],x.bench[w]))+td(f(x.bench[w]))+td(f(x.roll[w]))+td(f(x.beat[w]))+"</tr>"))
 +"<h2>Risk</h2>"+table(["Measure","Value"],R.map(k=>"<tr>"+td(k)+td(f(x.ratio[k]),rc(k,x.ratio[k]))+"</tr>"))
-+"<h2>Sectors and valuation</h2>"+(x.sectors.length?table(["Sector","Weight %","P/E now","5 year average P/E","Gap %","View"],x.sectors.map(s=>{const[t,c]=val(s[4]);return"<tr>"+[s[0]&&esc(s[0]),s[1],f(s[2]),f(s[3]),f(s[4])].map(v=>td(v)).join("")+td(t,c)+"</tr>"})):"<p>Not available. Add this scheme code to holdings.csv.</p>")
-+"<h2>Holdings</h2>"+(x.holdings.length?table(["Holding","Sector","Weight %","Change"],x.holdings.map(h=>"<tr>"+[esc(h[0]),esc(h[1]),h[2],f(h[3])].map(v=>td(v)).join("")+"</tr>")):"<p>Not available. Add this scheme code to holdings.csv.</p>");scrollTo(0,0)}
++"<h2>Sectors and valuation</h2>"+(x.sectors.length?table(["Sector","Weight %","P/E now","5 year average P/E","Gap %","View"],x.sectors.map(s=>{const[t,c]=val(s[4]);return"<tr>"+[s[0]&&esc(s[0]),s[1],f(s[2]),f(s[3]),f(s[4])].map(v=>td(v)).join("")+td(t,c)+"</tr>"})):"<p>No portfolio found for this fund in the holdings data.</p>")
++"<h2>Holdings</h2>"+(x.holdings.length?table(["Holding","Sector","Weight %","Change"],x.holdings.map(h=>"<tr>"+[esc(h[0]),esc(h[1]),h[2],f(h[3])].map(v=>td(v)).join("")+"</tr>")):"<p>No portfolio found for this fund in the holdings data.</p>");scrollTo(0,0)}
 function route(){const x=D.funds.find(x=>"#"+x.code==location.hash);x?fund(x):list()}
 addEventListener("hashchange",route);
 addEventListener("click",e=>{const h=e.target.closest("th");if(!h)return;const t=h.closest("table"),i=h.cellIndex,d=h.d=-(h.d||1),v=r=>{const s=r.cells[i].textContent,n=parseFloat(s);return s=="n/a"?-d*1e9:isNaN(n)?s:n};[...t.tBodies[0].rows].sort((a,b)=>(v(a)>v(b)?1:v(a)<v(b)?-1:0)*d).forEach(r=>t.tBodies[0].append(r))});
@@ -173,10 +195,13 @@ def main():
         with ThreadPoolExecutor(8) as ex:
             list(ex.map(history, [p[0] for p in picks] + [c for c, _ in cands]))
             infos = list(ex.map(info, [p[2] for p in picks]))
+            ports = list(ex.map(portfolio, [p[0] for p in picks]))
         bc, benches[title] = max(cands, key=lambda x: len(history(x[0])), default=(None, "none found"))
         b = history(bc) if bc else {}
-        for (c, n, _), extra in zip(picks, infos):
-            r = record(c, n, title, history(c), b, H, SPE, PE)
+        for (c, n, _), extra, (auto, meta) in zip(picks, infos, ports):
+            manual = [x for x in H if x["code"].strip() == str(c)]
+            r = record(c, n, title, history(c), b, manual or auto, SPE, PE)
+            if r: r["port"] = {} if manual else meta
             if r: r["info"] = {k: extra.get(k) for k in ("fund_manager", "start_date", "expense_ratio")}; funds.append(r)
         print(title, sum(x["cat"] == title for x in funds), "| benchmark:", benches[title])
     if not funds: raise SystemExit("No funds loaded; keeping the previous page.")

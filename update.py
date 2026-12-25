@@ -124,7 +124,7 @@ def fund(c):
             + holdings(c["code"])
             + "<h3>Fund manager</h3>" + table(["Manager","Since","Approach","Track record"], mgr) + "</section>")
 
-CSS = """:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px}
+CSS = """:root{color-scheme:light}body{background:#fff;color:#17212b;font:15px/1.5 system-ui,sans-serif;max-width:1000px;margin:auto;padding:16px}
 h2{border-top:3px solid #0f8b8d;padding-top:12px}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}
 td,th{padding:6px 10px;border-bottom:1px solid #8884;text-align:left;font-variant-numeric:tabular-nums}svg{width:100%}"""
 
