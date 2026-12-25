@@ -5,18 +5,27 @@ from datetime import date, timedelta
 import update as u
 
 # name: (test on AMFI category, test on scheme name, pattern for the benchmark fund)
+SECTOR = "sectoral|thematic|index|etf"
+DEBT = r"\bbond|gilt|\bsdl\b|g-?sec|debt|liquid|overnight|money market|\bcrisil\b"
+
+def fits(title, cat_re, name_re, cat, name):
+    n = name.lower().replace("bank of india", "boi")  # a fund house name, not a sector
+    if re.search(DEBT, n): return False
+    if title.startswith("Nifty 50") and re.search(r"elss|tax|next ?50", n): return False
+    return bool(re.search(cat_re, cat) and re.search(name_re, n))
+
 CATS = {
- "Nifty 50 index funds and ETFs": ("", r"nifty ?50\b(?!.*(equal|value|quality|momentum|low vol|shariah|arbitrage))", r"uti nifty 50 index"),
+ "Nifty 50 index funds and ETFs": ("index|etf", r"nifty ?50\b(?!.*(equal|value|quality|momentum|low vol|shariah|arbitrage))", r"uti nifty 50 index"),
  "Mid cap": (r"- mid ?cap fund", "", r"midcap 150 (index|etf)"),
  "Small cap": (r"- small ?cap fund", "", r"small ?cap 250 (index|etf)"),
- "Banking and finance": ("equity|index|etf", r"bank(?!ing (and|&) psu)|financial|fin serv", r"nifty bank (index|etf)|bank bees"),
- "Healthcare": ("equity|index|etf", r"health|pharma", r"(pharma|healthcare).*(index|etf|bees)"),
- "Defence": ("equity|index|etf", r"defen[cs]e", r"defence.*(index|etf)"),
- "Infrastructure": ("equity|index|etf", r"infra(?!.*debt)", r"infra.*(etf|index|bees)"),
- "Energy": ("equity|index|etf", r"energy|power|natural resources", r"energy.*(etf|index)"),
+ "Banking and finance": (SECTOR, r"bank(?!ing (and|&) psu)|financial|fin serv", r"nifty bank (index|etf)|bank bees"),
+ "Healthcare": (SECTOR, r"health|pharma", r"(pharma|healthcare).*(index|etf|bees)"),
+ "Defence": (SECTOR, r"defen[cs]e", r"defence.*(index|etf)"),
+ "Infrastructure": (SECTOR, r"infra(?!.*debt)", r"infra.*(etf|index|bees)"),
+ "Energy": (SECTOR, r"energy|power|natural resources", r"energy.*(etf|index)"),
  "Gold": ("gold|etf|fof|other", r"\bgold\b(?!.*(silver|mining))", r"gold (etf|bees)"),
  "Silver": ("silver|etf|fof|other", r"\bsilver\b(?!.*gold)", r"silver ?(etf|bees)"),
- "US equities": ("equity|index|etf|fof", r"\bu\.?s\.?\b|nasdaq|s&p ?500|america|fang", r"(s&p ?500|nasdaq ?100).*(index|etf)"),
+ "US equities": ("sectoral|thematic|index|etf|fof|overseas", r"\bu\.?s\.?\b|nasdaq|s&p ?500|america|fang", r"(s&p ?500|nasdaq ?100).*(index|etf)"),
 }
 
 def scheme_list():
@@ -190,7 +199,7 @@ def main():
     SPE = {r["sector"].strip().lower(): (num(r.get("pe")), num(r.get("avg5"))) for r in read_csv("sector_pe.csv")}
     H = read_csv("holdings.csv"); funds, benches = [], {}
     for title, (cat_re, name_re, bench_re) in CATS.items():
-        picks = [(c, n, i) for c, n, k, i in schemes if re.search(cat_re, k) and re.search(name_re, n.lower())]
+        picks = [(c, n, i) for c, n, k, i in schemes if fits(title, cat_re, name_re, k, n)]
         cands = [(c, n) for c, n, _, _ in schemes if re.search(bench_re, n.lower())][:8]
         with ThreadPoolExecutor(8) as ex:
             list(ex.map(history, [p[0] for p in picks] + [c for c, _ in cands]))
