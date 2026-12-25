@@ -160,7 +160,9 @@ PAGE = r"""<!doctype html><meta charset=utf-8><meta name=viewport content="width
 <style>body{background:#fff;color:#17212b;font:14px system-ui,sans-serif;margin:0;padding:20px}h1{margin:0 0 4px}a{color:#0b57d0}
 .s{overflow-x:auto;margin:10px 0 24px}table{border-collapse:collapse;width:100%}th,td{padding:7px 10px;border-bottom:1px solid #e3e7eb;text-align:left;white-space:nowrap}
 th{background:#f4f6f8;cursor:pointer}input,select{padding:6px;border:1px solid #ccd3da;border-radius:6px}td input{width:6em}.g{background:#d9f2df}.y{background:#fff2bf}.r{background:#fbdada}
-.k{display:inline-block;border:1px solid #e3e7eb;border-radius:8px;padding:10px 16px;margin:0 8px 8px 0}.k b{display:block;font-size:22px}tfoot{font-weight:600}</style>
+.k{display:inline-block;border:1px solid #e3e7eb;border-radius:8px;padding:10px 16px;margin:0 8px 8px 0}.k b{display:block;font-size:22px}tfoot{font-weight:600}body{font-size:12.5px;padding:12px}table{width:auto}th,td{padding:3px 6px;border:1px solid #e3e7eb;text-align:right;font-variant-numeric:tabular-nums}
+th{white-space:normal;vertical-align:bottom;text-align:center}td:first-child{text-align:left;white-space:normal;min-width:190px;max-width:260px;position:sticky;left:0}
+td:first-child:not([class]),td:first-child[class=""]{background:#fff}td input{width:3.6em;padding:2px 4px}td:first-child input{width:95%}</style>
 <div id=app>Loading</div><script>
 let D,cat;const W=["1M","3M","6M","YTD","1Y","3Y","5Y"],R=["Sharpe","Sortino","Treynor","Alpha (Jensen)","Beta","Std dev","Tracking error","Information ratio"];
 const esc=s=>String(s).replace(/[&<>"]/g,c=>"&#"+c.charCodeAt(0)+";"),f=v=>v==null||v===""?"n/a":v;
@@ -170,17 +172,17 @@ const rc=(k,v)=>v==null?"":k=="Sharpe"?band(v,1,.5):k=="Sortino"?band(v,1.5,1):k
 const val=g=>g==null?["n/a",""]:g>10?["Overvalued","r"]:g<-10?["Undervalued","g"]:["Fair","y"];
 const td=(v,c="")=>`<td class="${c}">${v}</td>`;
 const table=(h,rows,foot="")=>`<div class=s><table><thead><tr>${h.map(x=>`<th>${x}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody><tfoot>${foot}</tfoot></table></div>`;
-function list(){const L=D.funds.filter(x=>x.cat==cat),H=["Fund","Score","Data used %",...W,...R,"P/E"];
-const cells=x=>[x.score,x.coverage,...W.map(w=>x.ret[w]),...R.map(k=>x.ratio[k]),x.pe];
-const rows=L.map(x=>"<tr>"+td(`<a href="#${x.code}">${esc(x.name)}</a>`)+cells(x).map((v,i)=>td(f(v),i==0?band(v,70,50):i>1&&i<9?vs(v,x.bench[W[i-2]]):i>=9&&i<17?rc(R[i-9],v):"")).join("")+"</tr>");
+function list(){const L=D.funds.filter(x=>x.cat==cat),H=["Fund","Score",...W,...R,"P/E"];
+const cells=x=>[x.score,...W.map(w=>x.ret[w]),...R.map(k=>x.ratio[k]),x.pe];
+const rows=L.map(x=>"<tr>"+td(`<a href="#${x.code}">${esc(x.name.replace(/[-( ]*(direct|growth)( plan| option)?\)?/gi," ").trim())}</a>`)+cells(x).map((v,i)=>td(f(v)+(i==0&&v!=null&&x.coverage<100?"*":""),i==0?band(v,70,50):i>0&&i<8?vs(v,x.bench[W[i-1]]):i>=8&&i<16?rc(R[i-8],v):"")).join("")+"</tr>");
 const stat=(n,fn)=>"<tr>"+td(n)+H.slice(1).map((_,i)=>{const a=L.map(x=>cells(x)[i]).filter(v=>v!=null&&v!=="").map(Number).filter(v=>!isNaN(v)).sort((p,q)=>p-q);return td(a.length?fn(a).toFixed(2):"n/a")}).join("")+"</tr>";
 const foot=stat("Category average",a=>a.reduce((p,q)=>p+q)/a.length)+stat("Category median",a=>(a[(a.length-1)>>1]+a[a.length>>1])/2);
 const t=table(H,rows,foot).replace("</tr></thead>","</tr><tr>"+H.map(()=>'<td><input placeholder="filter"></td>').join("")+"</tr></thead>");
-app.innerHTML=`<h1>Fund dashboard</h1><p>Built ${D.built}. Returns in %, above 1 year per year. Returns vs benchmark: green above +2, yellow within 2, red below −2. Filter with text, &gt;10 or &lt;0.5. Not investment advice.</p><select id=c>${D.cats.map(c=>`<option ${c==cat?"selected":""}>${c}</option>`).join("")}</select> Benchmark: ${esc(D.bench[cat])}${t}`;
+app.innerHTML=`<h1>Fund dashboard</h1><p>Built ${D.built}. Returns in %, above 1 year per year. Returns vs benchmark: green above +2, yellow within 2, red below −2. Filter with text, &gt;10 or &lt;0.5. * Score is partial: some inputs, such as P/E, are missing. Not investment advice.</p><select id=c>${D.cats.map(c=>`<option ${c==cat?"selected":""}>${c}</option>`).join("")}</select> Benchmark: ${esc(D.bench[cat])}${t}`;
 c.onchange=()=>{cat=c.value;list()}}
 function fund(x){const i=x.info,K=(n,v,c="")=>`<span class="k ${c}">${n}<b>${f(v)}</b></span>`;
 app.innerHTML=`<a href="#">Back to all funds</a><h1>${esc(x.name)}</h1><p>${x.cat}. Scheme code ${x.code}. Benchmark: ${esc(D.bench[x.cat])}</p>`
-+K(`Score (${x.coverage}% of data)`,x.score,band(x.score,70,50))+K("NAV "+x.date,x.nav)+K("Fund manager",esc(f(i.fund_manager)))+K("Inception",i.start_date||"NAV from "+x.first)+K("Expense ratio %",esc(f(i.expense_ratio)))+K("Fund P/E",x.pe)
++K(x.coverage<100?"Score*":"Score",x.score,band(x.score,70,50))+K("NAV "+x.date,x.nav)+K("Fund manager",esc(f(i.fund_manager)))+K("Inception",i.start_date||"NAV from "+x.first)+K("Expense ratio %",esc(f(i.expense_ratio)))+K("Fund P/E",x.pe)
 +(x.port&&x.port.month?`<p>Portfolio as of ${esc(x.port.month)}. Data: <a href="https://capitalfriends.in">Capital Friends</a> (CC BY 4.0). <a href="${esc(x.port.source)}">Fund house file</a></p>`+[["Market cap",x.port.cap],["Asset mix",x.port.assets]].map(([n,o])=>`<h3>${n} %</h3><p>`+Object.entries(o).filter(e=>e[1]).map(([k,v])=>`<span class=k>${esc(k)}<b>${v}</b></span>`).join("")+"</p>").join(""):"")
 +"<h2>Score breakdown</h2>"+table(["Part","Out of 100"],Object.entries(x.parts).map(([k,v])=>"<tr>"+td(k)+td(f(v),band(v,70,50))+"</tr>"))
 +"<h2>Returns and momentum</h2>"+table(["Period","Fund %","Benchmark %","Rolling average %","Times beat benchmark %"],W.map(w=>"<tr>"+td(w)+td(f(x.ret[w]),vs(x.ret[w],x.bench[w]))+td(f(x.bench[w]))+td(f(x.roll[w]))+td(f(x.beat[w]))+"</tr>"))
