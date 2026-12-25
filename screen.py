@@ -1,5 +1,5 @@
 """All-funds screener: finds schemes in AMFI's daily list and writes docs/all.html."""
-import csv, os, re, statistics as st, urllib.request
+import csv, json, os, re, statistics as st, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 import update as u
@@ -30,7 +30,7 @@ def scheme_list():
         full = " ".join(p[1:]).lower()
         etf = "etf" in full or "bees" in full
         if re.search(r"idcw|dividend|bonus|segregated", full): continue
-        if etf or ("direct" in full and "growth" in full): out.append((int(p[0]), name, cat))
+        if etf or ("direct" in full and "growth" in full): out.append((int(p[0]), name, cat, next((x for x in p[1:3] if x.startswith("IN")), "")))
     return out
 
 CACHE = {}
@@ -65,55 +65,123 @@ def read_csv(path):
     return list(csv.DictReader(open(path, encoding="utf-8-sig"))) if os.path.exists(path) else []
 
 def num(x):
-    try: return float(x.rstrip("%"))
+    try: return float(str(x).rstrip("%"))
     except ValueError: return None
 
-def grid(head, rows):
-    cells = lambda r: "".join(f"<td>{u.E(c)}</td>" for c in r)
-    foot = ""
-    for label, fn in (("Category average", st.mean), ("Category median", st.median)):
-        out = [label]
-        for i in range(1, len(head)):
-            col = [r[i] for r in rows if num(r[i]) is not None]
-            suffix = "%" if col and col[0].endswith("%") else ""
-            out.append(f"{fn(map(num, col)):.2f}{suffix}" if col and head[i] != "Years used" else "")
-            if head[i] == "P/E" and col: out[-1] += f" ({len(col)} funds)"
-        foot += f"<tr>{cells(out)}</tr>"
-    return ("<div class=scroll><table><thead><tr>" + "".join(f"<th>{u.E(h)}</th>" for h in head) + "</tr><tr>"
-            + "".join(f"<td><input aria-label='Filter {u.E(h)}' placeholder='filter'></td>" for h in head)
-            + "</tr></thead><tbody>" + "".join(f"<tr>{cells(r)}</tr>" for r in rows)
-            + f"</tbody><tfoot>{foot}</tfoot></table></div>")
+def clamp(x): return max(0, min(100, x))
+def mean(xs):
+    xs = [x for x in xs if x is not None]
+    return st.mean(xs) if xs else None
 
-HEAD = ["Fund"] + [w for w, _ in u.WINDOWS] + ["Rolling 1Y avg", "1Y beat", "Rolling 3Y avg", "3Y beat",
-    "Sharpe", "Sortino", "Treynor", "Alpha", "Beta", "Tracking error", "Info ratio", "Years used", "P/E"]
-JS = """<script>
-document.addEventListener('click',e=>{const th=e.target.closest('th');if(!th)return;const t=th.closest('table');if(!t.tFoot)return;
-const i=th.cellIndex,d=th.d=-(th.d||1),v=r=>{const s=r.cells[i].textContent,n=parseFloat(s);return s==='n/a'||s===''?-d*1e9:isNaN(n)?s:n};
-[...t.tBodies[0].rows].sort((a,b)=>{const x=v(a),y=v(b);return (x>y?1:x<y?-1:0)*d}).forEach(r=>t.tBodies[0].append(r))});
-document.addEventListener('input',e=>{const t=e.target.closest('table');if(!t)return;const f=[...t.querySelectorAll('input')].map(x=>x.value.trim().toLowerCase());
-for(const r of t.tBodies[0].rows)r.hidden=!f.every((q,i)=>{if(!q)return true;const s=r.cells[i].textContent.toLowerCase(),m=q.match(/^([<>]=?) *(-?[0-9.]*)$/);
-if(!m)return s.includes(q);if(!m[2])return true;const n=parseFloat(s),k=+m[2];return !isNaN(n)&&{'>':n>k,'<':n<k,'>=':n>=k,'<=':n<=k}[m[1]]})})</script>"""
+def info(isin):
+    try: return u.get(f"https://mf.captnemo.in/kuvera/{isin}")[0]
+    except Exception: return {}
+
+def record(code, name, cat, f, b, H, SPE, PE):
+    if not f or max(f) < date.today() - timedelta(10): return None
+    last = max(f); ret, bench, roll, beat = {}, {}, {}, {}
+    ytd = [("YTD", (last - date(last.year, 1, 1)).days + 1)]
+    for w, n in u.WINDOWS + ytd:
+        r, rb = u.rolling(f, n), u.rolling(b, n) if b else {}
+        ret[w] = round(r[last]*100, 2) if last in r else None
+        bench[w] = round(rb[max(rb)]*100, 2) if rb else None
+        if w in ("1Y", "3Y", "5Y") and r:
+            roll[w] = round(st.mean(r.values())*100, 2)
+            common = r.keys() & rb.keys()
+            beat[w] = round(100*sum(r[x] > rb[x] for x in common)/len(common)) if common else None
+    ratio = {}
+    if b and len(f.keys() & b.keys()) > 200: ratio = {k: num(v) for k, v in u.ratios(f, b)}
+    d = [x for x in sorted(f) if x >= last - timedelta(1095)]
+    daily = [f[y]/f[x]-1 for x, y in zip(d, d[1:])]
+    ratio["Std dev"] = round(st.stdev(daily)*252**.5*100, 2) if len(daily) > 200 else None
+    rows = [r for r in H if r["code"].strip() == str(code)]
+    months = sorted({r["month"] for r in rows})
+    now = [r for r in rows if months and r["month"] == months[-1]]
+    old = {r["holding"]: float(r["weight"]) for r in rows if len(months) > 1 and r["month"] == months[-2]}
+    hold = [[r["holding"], r["sector"], float(r["weight"]), round(float(r["weight"])-old.get(r["holding"], 0), 2) if old else None] for r in now]
+    sec = {}
+    for r in now: sec[r["sector"]] = sec.get(r["sector"], 0) + float(r["weight"])
+    sectors, prem, cover = [], 0, 0
+    for k, w in sorted(sec.items(), key=lambda x: -x[1]):
+        p, a = SPE.get(k.lower(), (None, None))
+        gap = round((p/a-1)*100, 1) if p and a else None
+        if gap is not None: prem += gap*w; cover += w
+        sectors.append([k, round(w, 2), p, a, gap])
+    total = sum(sec.values())
+    premium = prem/cover if total and cover >= .7*total else None
+    ex = lambda w: ret[w]-bench[w] if ret.get(w) is not None and bench.get(w) is not None else None
+    skill = mean([clamp(50+ex(w)*10) if ex(w) is not None else None for w in ("1Y", "3Y", "5Y")]
+                 + list(beat.values()) + [clamp(50+ratio["Alpha (Jensen)"]*10) if ratio.get("Alpha (Jensen)") is not None else None])
+    risk = mean([clamp(ratio[k]*m) if ratio.get(k) is not None else None for k, m in (("Sharpe", 66), ("Sortino", 45))]
+                + [clamp(100-(ratio["Std dev"]-10)*5) if ratio.get("Std dev") is not None else None])
+    parts = {"Sectors (25%)": (25, clamp(100-(max(sec.values())/total*100-25)*2) if total else None),
+             "Valuation (25%)": (25, clamp(50-premium*2.5) if premium is not None else None),
+             "Manager and past performance (25%)": (25, skill), "Risk (15%)": (15, risk),
+             "Momentum, YTD (10%)": (10, clamp(50+ex("YTD")*5) if ex("YTD") is not None else None)}
+    have = [(w, v) for w, v in parts.values() if v is not None]
+    used = sum(w for w, _ in have)
+    return {"code": code, "name": name, "cat": cat, "nav": f[last], "date": str(last), "first": str(min(f)),
+            "ret": ret, "bench": bench, "roll": roll, "beat": beat, "ratio": ratio, "pe": PE.get(name.lower()),
+            "premium": None if premium is None else round(premium, 1), "sectors": sectors, "holdings": sorted(hold, key=lambda x: -x[2]),
+            "parts": {k: None if v is None else round(v) for k, (_, v) in parts.items()},
+            "score": round(sum(w*v for w, v in have)/used) if used else None, "coverage": used}
+
+PAGE = r"""<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Fund dashboard</title>
+<style>body{background:#fff;color:#17212b;font:14px system-ui,sans-serif;margin:0;padding:20px}h1{margin:0 0 4px}a{color:#0b57d0}
+.s{overflow-x:auto;margin:10px 0 24px}table{border-collapse:collapse;width:100%}th,td{padding:7px 10px;border-bottom:1px solid #e3e7eb;text-align:left;white-space:nowrap}
+th{background:#f4f6f8;cursor:pointer}input,select{padding:6px;border:1px solid #ccd3da;border-radius:6px}td input{width:6em}.g{background:#d9f2df}.y{background:#fff2bf}.r{background:#fbdada}
+.k{display:inline-block;border:1px solid #e3e7eb;border-radius:8px;padding:10px 16px;margin:0 8px 8px 0}.k b{display:block;font-size:22px}tfoot{font-weight:600}</style>
+<div id=app>Loading</div><script>
+let D,cat;const W=["1M","3M","6M","YTD","1Y","3Y","5Y"],R=["Sharpe","Sortino","Treynor","Alpha (Jensen)","Beta","Std dev","Tracking error","Information ratio"];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>"&#"+c.charCodeAt(0)+";"),f=v=>v==null||v===""?"n/a":v;
+const band=(v,g,y)=>v==null?"":v>=g?"g":v>=y?"y":"r";
+const vs=(a,b)=>a==null||b==null?"":a-b>2?"g":a-b>=-2?"y":"r";
+const rc=(k,v)=>v==null?"":k=="Sharpe"?band(v,1,.5):k=="Sortino"?band(v,1.5,1):k=="Information ratio"?band(v,.5,0):k=="Alpha (Jensen)"?(v>2?"g":v>=-2?"y":"r"):k=="Tracking error"?(v<=4?"g":v<=8?"y":"r"):"";
+const val=g=>g==null?["n/a",""]:g>10?["Overvalued","r"]:g<-10?["Undervalued","g"]:["Fair","y"];
+const td=(v,c="")=>`<td class="${c}">${v}</td>`;
+const table=(h,rows,foot="")=>`<div class=s><table><thead><tr>${h.map(x=>`<th>${x}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody><tfoot>${foot}</tfoot></table></div>`;
+function list(){const L=D.funds.filter(x=>x.cat==cat),H=["Fund","Score","Data used %",...W,...R,"P/E"];
+const cells=x=>[x.score,x.coverage,...W.map(w=>x.ret[w]),...R.map(k=>x.ratio[k]),x.pe];
+const rows=L.map(x=>"<tr>"+td(`<a href="#${x.code}">${esc(x.name)}</a>`)+cells(x).map((v,i)=>td(f(v),i==0?band(v,70,50):i>1&&i<9?vs(v,x.bench[W[i-2]]):i>=9&&i<17?rc(R[i-9],v):"")).join("")+"</tr>");
+const stat=(n,fn)=>"<tr>"+td(n)+H.slice(1).map((_,i)=>{const a=L.map(x=>cells(x)[i]).filter(v=>v!=null&&v!=="").map(Number).filter(v=>!isNaN(v)).sort((p,q)=>p-q);return td(a.length?fn(a).toFixed(2):"n/a")}).join("")+"</tr>";
+const foot=stat("Category average",a=>a.reduce((p,q)=>p+q)/a.length)+stat("Category median",a=>(a[(a.length-1)>>1]+a[a.length>>1])/2);
+const t=table(H,rows,foot).replace("</tr></thead>","</tr><tr>"+H.map(()=>'<td><input placeholder="filter"></td>').join("")+"</tr></thead>");
+app.innerHTML=`<h1>Fund dashboard</h1><p>Built ${D.built}. Returns in %, above 1 year per year. Returns vs benchmark: green above +2, yellow within 2, red below −2. Filter with text, &gt;10 or &lt;0.5. Not investment advice.</p><select id=c>${D.cats.map(c=>`<option ${c==cat?"selected":""}>${c}</option>`).join("")}</select> Benchmark: ${esc(D.bench[cat])}${t}`;
+c.onchange=()=>{cat=c.value;list()}}
+function fund(x){const i=x.info,K=(n,v,c="")=>`<span class="k ${c}">${n}<b>${f(v)}</b></span>`;
+app.innerHTML=`<a href="#">Back to all funds</a><h1>${esc(x.name)}</h1><p>${x.cat}. Scheme code ${x.code}. Benchmark: ${esc(D.bench[x.cat])}</p>`
++K(`Score (${x.coverage}% of data)`,x.score,band(x.score,70,50))+K("NAV "+x.date,x.nav)+K("Fund manager",esc(f(i.fund_manager)))+K("Inception",i.start_date||"NAV from "+x.first)+K("Expense ratio %",esc(f(i.expense_ratio)))+K("Fund P/E",x.pe)
++"<h2>Score breakdown</h2>"+table(["Part","Out of 100"],Object.entries(x.parts).map(([k,v])=>"<tr>"+td(k)+td(f(v),band(v,70,50))+"</tr>"))
++"<h2>Returns and momentum</h2>"+table(["Period","Fund %","Benchmark %","Rolling average %","Times beat benchmark %"],W.map(w=>"<tr>"+td(w)+td(f(x.ret[w]),vs(x.ret[w],x.bench[w]))+td(f(x.bench[w]))+td(f(x.roll[w]))+td(f(x.beat[w]))+"</tr>"))
++"<h2>Risk</h2>"+table(["Measure","Value"],R.map(k=>"<tr>"+td(k)+td(f(x.ratio[k]),rc(k,x.ratio[k]))+"</tr>"))
++"<h2>Sectors and valuation</h2>"+(x.sectors.length?table(["Sector","Weight %","P/E now","5 year average P/E","Gap %","View"],x.sectors.map(s=>{const[t,c]=val(s[4]);return"<tr>"+[s[0]&&esc(s[0]),s[1],f(s[2]),f(s[3]),f(s[4])].map(v=>td(v)).join("")+td(t,c)+"</tr>"})):"<p>Not available. Add this scheme code to holdings.csv.</p>")
++"<h2>Holdings</h2>"+(x.holdings.length?table(["Holding","Sector","Weight %","Change"],x.holdings.map(h=>"<tr>"+[esc(h[0]),esc(h[1]),h[2],f(h[3])].map(v=>td(v)).join("")+"</tr>")):"<p>Not available. Add this scheme code to holdings.csv.</p>");scrollTo(0,0)}
+function route(){const x=D.funds.find(x=>"#"+x.code==location.hash);x?fund(x):list()}
+addEventListener("hashchange",route);
+addEventListener("click",e=>{const h=e.target.closest("th");if(!h)return;const t=h.closest("table"),i=h.cellIndex,d=h.d=-(h.d||1),v=r=>{const s=r.cells[i].textContent,n=parseFloat(s);return s=="n/a"?-d*1e9:isNaN(n)?s:n};[...t.tBodies[0].rows].sort((a,b)=>(v(a)>v(b)?1:v(a)<v(b)?-1:0)*d).forEach(r=>t.tBodies[0].append(r))});
+addEventListener("input",e=>{if(e.target.tagName!="INPUT")return;const t=e.target.closest("table"),q=[...t.querySelectorAll("input")].map(x=>x.value.trim().toLowerCase());for(const r of t.tBodies[0].rows)r.hidden=!q.every((s,i)=>{const c=r.cells[i].textContent.toLowerCase(),m=s.match(/^([<>]) *(-?[\d.]+)$/);return m?(m[1]==">"?parseFloat(c)>+m[2]:parseFloat(c)<+m[2]):c.includes(s)})});
+fetch("data.json",{cache:"no-store"}).then(r=>r.json()).then(j=>{D=j;cat=D.cats[0];route()})</script>"""
 
 def main():
-    schemes = scheme_list(); body = ""
-    pe = {r["fund"].strip().lower(): r["pe"].strip() for r in read_csv("pe.csv")}
-    sectors = read_csv("sector_pe.csv")
-    if sectors: body += "<h2>Sector P/E</h2>" + u.table(["Sector", "P/E", "As of"], [[r["sector"], r["pe"], r["as_of"]] for r in sectors])
+    schemes = scheme_list()
+    PE = {r["fund"].strip().lower(): r["pe"].strip() for r in read_csv("pe.csv")}
+    SPE = {r["sector"].strip().lower(): (num(r.get("pe")), num(r.get("avg5"))) for r in read_csv("sector_pe.csv")}
+    H = read_csv("holdings.csv"); funds, benches = [], {}
     for title, (cat_re, name_re, bench_re) in CATS.items():
-        picks = [(c, n) for c, n, k in schemes if re.search(cat_re, k) and re.search(name_re, n.lower())]
-        cands = [(c, n) for c, n, _ in schemes if re.search(bench_re, n.lower())][:8]
-        with ThreadPoolExecutor(8) as ex: list(ex.map(history, [c for c, _ in picks + cands]))
-        bc, bn = max(cands, key=lambda x: len(history(x[0])), default=(None, "none found"))
+        picks = [(c, n, i) for c, n, k, i in schemes if re.search(cat_re, k) and re.search(name_re, n.lower())]
+        cands = [(c, n) for c, n, _, _ in schemes if re.search(bench_re, n.lower())][:8]
+        with ThreadPoolExecutor(8) as ex:
+            list(ex.map(history, [p[0] for p in picks] + [c for c, _ in cands]))
+            infos = list(ex.map(info, [p[2] for p in picks]))
+        bc, benches[title] = max(cands, key=lambda x: len(history(x[0])), default=(None, "none found"))
         b = history(bc) if bc else {}
-        rows = [r for c, n in picks if (r := row(n, history(c), b))]
-        rows = [r + [pe.get(r[0].strip().lower()) or "n/a"] for r in rows]
-        body += (f"<h2>{u.E(title)} ({len(rows)})</h2><p>Benchmark: {u.E(bn)}. "
-                 f"{len(picks)-len(rows)} skipped (no current data).</p>" + grid(HEAD, rows))
-        print(title, len(rows), "| benchmark:", bn)
+        for (c, n, _), extra in zip(picks, infos):
+            r = record(c, n, title, history(c), b, H, SPE, PE)
+            if r: r["info"] = {k: extra.get(k) for k in ("fund_manager", "start_date", "expense_ratio")}; funds.append(r)
+        print(title, sum(x["cat"] == title for x in funds), "| benchmark:", benches[title])
+    if not funds: raise SystemExit("No funds loaded; keeping the previous page.")
     os.makedirs("docs", exist_ok=True)
-    open("docs/all.html", "w", encoding="utf-8").write(
-        f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>All funds</title>"
-        f"<style>{u.CSS} body{{max-width:none}} th{{cursor:pointer}} td,th{{white-space:nowrap}} input{{width:7em}} tfoot{{font-weight:600}}</style>"
-        f"<h1>All funds</h1><p><a href=index.html>Focus funds</a>. Built {date.today()}. Tap a column name to sort. Type in a box to filter: text, or >15, <0.5.</p>{body}{JS}")
+    json.dump({"built": str(date.today()), "cats": list(CATS), "bench": benches, "funds": funds}, open("docs/data.json", "w"))
+    for page in ("index.html", "all.html"): open(f"docs/{page}", "w", encoding="utf-8").write(PAGE)
 
 if __name__ == "__main__": main()
