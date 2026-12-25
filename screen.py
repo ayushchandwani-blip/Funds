@@ -3,6 +3,7 @@ import csv, json, os, re, statistics as st, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 import update as u
+import sectors as sx
 
 # name: (test on AMFI category, test on scheme name, pattern for the benchmark fund)
 SECTOR = "sectoral|thematic|index|etf"
@@ -169,16 +170,23 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>"&#"+c.charCodeAt(0)+";"),f=v=>v==nu
 const band=(v,g,y)=>v==null?"":v>=g?"g":v>=y?"y":"r";
 const vs=(a,b)=>a==null||b==null?"":a-b>2?"g":a-b>=-2?"y":"r";
 const rc=(k,v)=>v==null?"":k=="Sharpe"?band(v,1,.5):k=="Sortino"?band(v,1.5,1):k=="Information ratio"?band(v,.5,0):k=="Alpha (Jensen)"?(v>2?"g":v>=-2?"y":"r"):k=="Tracking error"?(v<=4?"g":v<=8?"y":"r"):"";
-const val=g=>g==null?["n/a",""]:g>10?["Overvalued","r"]:g<-10?["Undervalued","g"]:["Fair","y"];
+const val=g=>g==null?["n/a",""]:g>5?["Overvalued","r"]:g<-5?["Undervalued","g"]:["Fair",""];
 const td=(v,c="")=>`<td class="${c}">${v}</td>`;
 const table=(h,rows,foot="")=>`<div class=s><table><thead><tr>${h.map(x=>`<th>${x}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody><tfoot>${foot}</tfoot></table></div>`;
-function list(){const L=D.funds.filter(x=>x.cat==cat),H=["Fund","Score",...W,...R,"P/E"];
+const SV="Sector valuation";
+function pick(){return `<select id=c>${[...D.cats,SV].map(c=>`<option ${c==cat?"selected":""}>${c}</option>`).join("")}</select>`}
+function sectors(){const S=D.sectorpe||[];
+const cmp=(now,h)=>{if(h==null)return td("n/a");const g=(now/h-1)*100;return td(`${h} (${g>0?"+":""}${g.toFixed(0)}%)`,val(g)[1])};
+const rows=S.map(x=>{const[t,k]=val(x.med[0]==null?null:(x.now/x.med[0]-1)*100);return"<tr>"+td(x.name)+td(x.now)+[...x.avg,...x.med].map(h=>cmp(x.now,h)).join("")+td(t,k)+"</tr>"});
+app.innerHTML=`<h1>Fund dashboard</h1>${pick()}<p>NSE index P/E as of ${S.length?S[0].date:"n/a"}, weekly history. In brackets: today’s P/E against that figure. Red: more than 5% above. White: within 5%. Green: more than 5% below. View uses the 5 year median. NSE changed its earnings basis in April 2021, so 10 year figures are not fully like for like.</p>`+(S.length?table(["Sector","P/E now","1Y average","3Y average","5Y average","10Y average","5Y median","10Y median","View"],rows):"<p>NSE data could not be loaded on the last run.</p>");
+c.onchange=()=>{cat=c.value;list()}}
+function list(){if(cat==SV)return sectors();const L=D.funds.filter(x=>x.cat==cat),H=["Fund","Score",...W,...R,"P/E"];
 const cells=x=>[x.score,...W.map(w=>x.ret[w]),...R.map(k=>x.ratio[k]),x.pe];
 const rows=L.map(x=>"<tr>"+td(`<a href="#${x.code}">${esc(x.name.replace(/[-( ]*(direct|growth)( plan| option)?\)?/gi," ").trim())}</a>`)+cells(x).map((v,i)=>td(f(v)+(i==0&&v!=null&&x.coverage<100?"*":""),i==0?band(v,70,50):i>0&&i<8?vs(v,x.bench[W[i-1]]):i>=8&&i<16?rc(R[i-8],v):"")).join("")+"</tr>");
 const stat=(n,fn)=>"<tr>"+td(n)+H.slice(1).map((_,i)=>{const a=L.map(x=>cells(x)[i]).filter(v=>v!=null&&v!=="").map(Number).filter(v=>!isNaN(v)).sort((p,q)=>p-q);return td(a.length?fn(a).toFixed(2):"n/a")}).join("")+"</tr>";
 const foot=stat("Category average",a=>a.reduce((p,q)=>p+q)/a.length)+stat("Category median",a=>(a[(a.length-1)>>1]+a[a.length>>1])/2);
 const t=table(H,rows,foot).replace("</tr></thead>","</tr><tr>"+H.map(()=>'<td><input placeholder="filter"></td>').join("")+"</tr></thead>");
-app.innerHTML=`<h1>Fund dashboard</h1><p>Built ${D.built}. Returns in %, above 1 year per year. Returns vs benchmark: green above +2, yellow within 2, red below −2. Filter with text, &gt;10 or &lt;0.5. * Score is partial: some inputs, such as P/E, are missing. Not investment advice.</p><select id=c>${D.cats.map(c=>`<option ${c==cat?"selected":""}>${c}</option>`).join("")}</select> Benchmark: ${esc(D.bench[cat])}${t}`;
+app.innerHTML=`<h1>Fund dashboard</h1><p>Built ${D.built}. Returns in %, above 1 year per year. Returns vs benchmark: green above +2, yellow within 2, red below −2. Filter with text, &gt;10 or &lt;0.5. * Score is partial: some inputs, such as P/E, are missing. Not investment advice.</p>${pick()} Benchmark: ${esc(D.bench[cat])}${t}`;
 c.onchange=()=>{cat=c.value;list()}}
 function fund(x){const i=x.info,K=(n,v,c="")=>`<span class="k ${c}">${n}<b>${f(v)}</b></span>`;
 app.innerHTML=`<a href="#">Back to all funds</a><h1>${esc(x.name)}</h1><p>${x.cat}. Scheme code ${x.code}. Benchmark: ${esc(D.bench[x.cat])}</p>`
@@ -200,6 +208,7 @@ def main():
     PE = {r["fund"].strip().lower(): r["pe"].strip() for r in read_csv("pe.csv")}
     SPE = {r["sector"].strip().lower(): (num(r.get("pe")), num(r.get("avg5"))) for r in read_csv("sector_pe.csv")}
     H = read_csv("holdings.csv"); funds, benches = [], {}
+    SEC = sx.build(); SPE = sx.Lookup(SPE, SEC)
     for title, (cat_re, name_re, bench_re) in CATS.items():
         picks = [(c, n, i) for c, n, k, i in schemes if fits(title, cat_re, name_re, k, n)]
         cands = [(c, n) for c, n, _, _ in schemes if re.search(bench_re, n.lower())][:8]
@@ -217,7 +226,7 @@ def main():
         print(title, sum(x["cat"] == title for x in funds), "| benchmark:", benches[title])
     if not funds: raise SystemExit("No funds loaded; keeping the previous page.")
     os.makedirs("docs", exist_ok=True)
-    json.dump({"built": str(date.today()), "cats": list(CATS), "bench": benches, "funds": funds}, open("docs/data.json", "w"))
+    json.dump({"built": str(date.today()), "cats": list(CATS), "bench": benches, "funds": funds, "sectorpe": SEC}, open("docs/data.json", "w"))
     for page in ("index.html", "all.html"): open(f"docs/{page}", "w", encoding="utf-8").write(PAGE)
 
 if __name__ == "__main__": main()
