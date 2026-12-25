@@ -1,5 +1,5 @@
 """All-funds screener: finds schemes in AMFI's daily list and writes docs/all.html."""
-import os, re, statistics as st, urllib.request
+import csv, os, re, statistics as st, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 import update as u
@@ -61,14 +61,44 @@ def row(name, f, b):
     else: out += ["n/a"] * 8
     return out
 
+def read_csv(path):
+    return list(csv.DictReader(open(path, encoding="utf-8-sig"))) if os.path.exists(path) else []
+
+def num(x):
+    try: return float(x.rstrip("%"))
+    except ValueError: return None
+
+def grid(head, rows):
+    cells = lambda r: "".join(f"<td>{u.E(c)}</td>" for c in r)
+    foot = ""
+    for label, fn in (("Category average", st.mean), ("Category median", st.median)):
+        out = [label]
+        for i in range(1, len(head)):
+            col = [r[i] for r in rows if num(r[i]) is not None]
+            suffix = "%" if col and col[0].endswith("%") else ""
+            out.append(f"{fn(map(num, col)):.2f}{suffix}" if col and head[i] != "Years used" else "")
+            if head[i] == "P/E" and col: out[-1] += f" ({len(col)} funds)"
+        foot += f"<tr>{cells(out)}</tr>"
+    return ("<div class=scroll><table><thead><tr>" + "".join(f"<th>{u.E(h)}</th>" for h in head) + "</tr><tr>"
+            + "".join(f"<td><input aria-label='Filter {u.E(h)}' placeholder='filter'></td>" for h in head)
+            + "</tr></thead><tbody>" + "".join(f"<tr>{cells(r)}</tr>" for r in rows)
+            + f"</tbody><tfoot>{foot}</tfoot></table></div>")
+
 HEAD = ["Fund"] + [w for w, _ in u.WINDOWS] + ["Rolling 1Y avg", "1Y beat", "Rolling 3Y avg", "3Y beat",
-    "Sharpe", "Sortino", "Treynor", "Alpha", "Beta", "Tracking error", "Info ratio", "Years used"]
-JS = """<script>document.addEventListener('click',e=>{const th=e.target.closest('th');if(!th)return;
-const t=th.closest('table'),i=th.cellIndex,d=th.d=-(th.d||1),v=r=>{const s=r.cells[i].textContent,n=parseFloat(s);return isNaN(n)?s==='n/a'?-d*1e9:s:n};
-[...t.rows].slice(1).sort((a,b)=>{const x=v(a),y=v(b);return (x>y?1:x<y?-1:0)*d}).forEach(r=>t.tBodies[0].append(r))})</script>"""
+    "Sharpe", "Sortino", "Treynor", "Alpha", "Beta", "Tracking error", "Info ratio", "Years used", "P/E"]
+JS = """<script>
+document.addEventListener('click',e=>{const th=e.target.closest('th');if(!th)return;const t=th.closest('table');if(!t.tFoot)return;
+const i=th.cellIndex,d=th.d=-(th.d||1),v=r=>{const s=r.cells[i].textContent,n=parseFloat(s);return s==='n/a'||s===''?-d*1e9:isNaN(n)?s:n};
+[...t.tBodies[0].rows].sort((a,b)=>{const x=v(a),y=v(b);return (x>y?1:x<y?-1:0)*d}).forEach(r=>t.tBodies[0].append(r))});
+document.addEventListener('input',e=>{const t=e.target.closest('table');if(!t)return;const f=[...t.querySelectorAll('input')].map(x=>x.value.trim().toLowerCase());
+for(const r of t.tBodies[0].rows)r.hidden=!f.every((q,i)=>{if(!q)return true;const s=r.cells[i].textContent.toLowerCase(),m=q.match(/^([<>]=?) *(-?[0-9.]*)$/);
+if(!m)return s.includes(q);if(!m[2])return true;const n=parseFloat(s),k=+m[2];return !isNaN(n)&&{'>':n>k,'<':n<k,'>=':n>=k,'<=':n<=k}[m[1]]})})</script>"""
 
 def main():
     schemes = scheme_list(); body = ""
+    pe = {r["fund"].strip().lower(): r["pe"].strip() for r in read_csv("pe.csv")}
+    sectors = read_csv("sector_pe.csv")
+    if sectors: body += "<h2>Sector P/E</h2>" + u.table(["Sector", "P/E", "As of"], [[r["sector"], r["pe"], r["as_of"]] for r in sectors])
     for title, (cat_re, name_re, bench_re) in CATS.items():
         picks = [(c, n) for c, n, k in schemes if re.search(cat_re, k) and re.search(name_re, n.lower())]
         cands = [(c, n) for c, n, _ in schemes if re.search(bench_re, n.lower())][:8]
@@ -76,13 +106,14 @@ def main():
         bc, bn = max(cands, key=lambda x: len(history(x[0])), default=(None, "none found"))
         b = history(bc) if bc else {}
         rows = [r for c, n in picks if (r := row(n, history(c), b))]
+        rows = [r + [pe.get(r[0].strip().lower()) or "n/a"] for r in rows]
         body += (f"<h2>{u.E(title)} ({len(rows)})</h2><p>Benchmark: {u.E(bn)}. "
-                 f"{len(picks)-len(rows)} skipped (no current data).</p>" + u.table(HEAD, rows))
+                 f"{len(picks)-len(rows)} skipped (no current data).</p>" + grid(HEAD, rows))
         print(title, len(rows), "| benchmark:", bn)
     os.makedirs("docs", exist_ok=True)
     open("docs/all.html", "w", encoding="utf-8").write(
         f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>All funds</title>"
-        f"<style>{u.CSS} body{{max-width:none}} th{{cursor:pointer}} td,th{{white-space:nowrap}}</style>"
-        f"<h1>All funds</h1><p><a href=index.html>Focus funds</a>. Built {date.today()}. Tap a column to sort.</p>{body}{JS}")
+        f"<style>{u.CSS} body{{max-width:none}} th{{cursor:pointer}} td,th{{white-space:nowrap}} input{{width:7em}} tfoot{{font-weight:600}}</style>"
+        f"<h1>All funds</h1><p><a href=index.html>Focus funds</a>. Built {date.today()}. Tap a column name to sort. Type in a box to filter: text, or >15, <0.5.</p>{body}{JS}")
 
 if __name__ == "__main__": main()
